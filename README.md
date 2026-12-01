@@ -1,28 +1,89 @@
 # Todo
 
-A private, local-only todo list for the Omarchy shell — quick add with a
-keyboard shortcut, Remaining and Upcoming task lists, and desktop reminders
-with a customizable lead time.
+A private, local-only todo list for the Omarchy shell: a Todoist-style
+overlay with Today, Upcoming, and Inbox, inline quick add, desktop
+reminders, and full keyboard control.
+
+## Install
+
+```bash
+omarchy plugin add https://github.com/Murali-lns/omarchy-todo.git --enable
+```
+
+The standard Omarchy plugin command clones and validates the repository. The
+plugin runs with ordinary user permissions.
+
+Optional keyboard shortcut: bind any free key in your own Hyprland bindings to
+`omarchy-shell shell toggle io.github.murali-lns.todo`. The plugin does not
+change your bindings or any other configuration.
+
+## Remove
+
+```bash
+omarchy plugin remove io.github.murali-lns.todo
+```
+
+Your tasks stay in `~/.local/state/omarchy/todo/` after removal; delete that
+folder by hand if you no longer want them.
+
+## Requirements
+
+- Omarchy 4.x shell (Quickshell)
+- `python3` (part of a standard Omarchy install)
+- No network access, no extra packages
 
 ## Usage
 
-- `SUPER + SHIFT + T` — open the todo overlay (also available as
-  `omarchy shell toggle io.github.murali-lns.todo`).
+- Open the overlay from the bar icon or with
+  `omarchy-shell shell toggle io.github.murali-lns.todo`.
 - **Bar icon** (checklist, in the status cluster): left click toggles the
-  overlay, right click opens the quick-add screen directly. The tooltip
-  shows the remaining count.
-- While the list is empty the overlay opens straight onto the add screen:
-  type a title, optionally a due time, pick a reminder lead, press
-  **Add Task**. Once tasks exist the overlay opens onto the task list.
+  overlay, right click opens the add composer directly. The tooltip shows
+  the remaining count.
+- The overlay is one surface. **Today** shows overdue days plus anything
+  due today. **Upcoming** groups later dues by day. **Inbox** is every open
+  task (this list has no projects). Opening lands on Today when something is
+  due, otherwise on Inbox so undated tasks stay visible.
+- **+ Add task** expands an inline composer: title, optional due, reminder
+  lead, then Add task. Cancel or Escape collapses it. After a successful add
+  the composer stays open so the next task can be typed immediately.
 - In the due field you can type a time (`18:30`, `tomorrow 18:00`) or click
   the **calendar button** at its right to pick a date and time from a popup:
   month grid (chevrons + Today), hour/minute steppers, then Clear or Set.
 - Due field accepts `18:30`, `today 18:00`, `tomorrow`, `2026-09-25` or
   `2026-09-25 08:15`; a bare day means 09:00.
-- Click the circle to complete a task; hover a row and click `✕` to delete.
-- `Escape` steps back from the add screen to the list, or closes the overlay.
+- Hover a circle to preview the check, then click it to complete a task.
+  Open **Completed** to see finished tasks, with the completion time on the
+  right. Anything a week old or older is grouped under **Older than one week**.
+  Click the filled circle there to restore a task you ticked by mistake.
+- Slide a row left until **Delete** shows, then release, to remove it. There
+  is no X button.
+- Priority tags work like Todoist: P1 is urgent, P2 sits between urgent and
+  accent, P3 uses the accent, P4 is the default. Set one while adding, or
+  click a row's tag to step P4 → P3 → P2 → P1 → P4. P4 stays hidden until
+  the row is hovered.
+- `Escape` closes the date picker, then the composer, then the overlay.
 - Reminders fire as Omarchy notifications `reminder_minutes` before the due
   time; clicking a notification opens the list.
+
+### Keyboard
+
+Single keys act on the list. While a text field has focus they type instead.
+
+| Key | Action |
+|-----|--------|
+| `↑` / `↓` (or `k` / `j`) | Move the cursor between tasks |
+| `Space` or `x` | Complete, or restore in Done |
+| `Enter` or `e` | Edit the task |
+| `t` or `D` | Edit with the due field focused |
+| `a` or `n` | Open the add composer |
+| `d` or `Delete` | Delete: first press asks, second press on the same row deletes |
+| `p` | Cycle priority P4 → P3 → P2 → P1 |
+| `Tab` / `Shift+Tab`, `1`–`4` | Switch view (Today, Upcoming, Inbox, Done) |
+| `Ctrl+Enter` | Save the composer (plain `Enter` works too) |
+| `Esc` | Cancel a pending delete, close the picker, composer, then overlay |
+
+In Done, Enter, `t` and `p` do nothing; the rest still applies. The footer
+shows the same bindings.
 
 ## Storage
 
@@ -36,7 +97,7 @@ override, which the CLI honours.
 | File | Purpose |
 |------|---------|
 | `TodoBar.qml` | Bar icon: toggle / quick add, tooltip count |
-| `TodoOverlay.qml` | The overlay: quick add + task list |
+| `TodoOverlay.qml` | The overlay: Today / Upcoming / Inbox, inline add, task rows |
 | `Service.qml` | Reminder poller; sends notifications |
 | `TodoModel.js` | Pure date parsing / formatting (shared, unit-tested) |
 | `bin/todo_store.py` | Task store + CLI (`list`, `add`, `update`, `complete`, `delete`, `poll`) |
@@ -54,3 +115,15 @@ python3 bin/todo_store.py delete <task-id>
 
 All commands answer with a single JSON object; errors print
 `{"ok": false, "error": "..."}` and exit non-zero.
+
+## Tests
+
+```bash
+python3 test_todo_store.py
+node test_todo_model.mjs
+omarchy plugin validate .
+```
+
+## License
+
+MIT, see [LICENSE](LICENSE).

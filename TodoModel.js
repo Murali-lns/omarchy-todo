@@ -74,6 +74,12 @@ function dueDraftFor(year, month, day, hours, minutes, now) {
   return dateKey(year, month, day) + " " + time
 }
 
+function draftDueForValue(value, now) {
+  var parts = parseValue(value)
+  if (!parts) return ""
+  return dueDraftFor(parts.year, parts.month, parts.day, parts.hours, parts.minutes, now)
+}
+
 function timeFromParts(hoursText, minutesText) {
   var hours = Number(hoursText)
   var minutes = Number(minutesText)
@@ -212,8 +218,410 @@ function reminderFromUi(value) {
   return Math.round(m)
 }
 
+// The three surfaces the overlay offers. Inbox is every open task; this
+// plugin has no projects, so Inbox is the whole list, not a project bucket.
+var VIEWS = [
+  { value: "today", label: "Today" },
+  { value: "upcoming", label: "Upcoming" },
+  { value: "inbox", label: "Inbox" },
+  { value: "completed", label: "Completed" }
+]
+
+var PRIORITIES = [
+  { value: "1", label: "P1" },
+  { value: "2", label: "P2" },
+  { value: "3", label: "P3" },
+  { value: "4", label: "P4" }
+]
+var DEFAULT_PRIORITY = "4"
+
+function viewTitle(view) {
+  if (view === "upcoming") return "Upcoming"
+  if (view === "inbox") return "Inbox"
+  if (view === "completed") return "Completed"
+  return "Today"
+}
+
+function viewSubtitle(view, now) {
+  var current = now || new Date()
+  if (view === "upcoming") return "After today"
+  if (view === "inbox") return "Everything still open"
+  if (view === "completed") return "Tick a circle to restore"
+  return WEEKDAYS_SHORT[current.getDay()] + " " + current.getDate() + " " + MONTHS_SHORT[current.getMonth()]
+}
+
+function emptyCopy(view) {
+  if (view === "upcoming") return "Nothing scheduled ahead."
+  if (view === "inbox") return "Inbox zero."
+  if (view === "completed") return "Nothing completed yet."
+  return "Nothing due today."
+}
+
+function elsewhereCopy(count) {
+  var n = Number(count)
+  if (!isFinite(n) || n <= 0) return ""
+  if (n === 1) return "1 open task in Inbox"
+  return n + " open tasks in Inbox"
+}
+
+// Today when something is due or overdue; otherwise Inbox so undated work
+// is not hidden behind an empty Today. An explicit pill click wins.
+function preferredFilter(remaining, upcoming, now) {
+  if (taskCount(rowsForView(remaining, upcoming, "today", now)) > 0) return "today"
+  if ((remaining || []).length + (upcoming || []).length > 0) return "inbox"
+  return "today"
+}
+
+// Whole days from today to the due date. Null means no due date. Time of day
+// does not move a task between Overdue and Today: an earlier-today due stays
+// in Today and keeps the overdue chip colour from formatDue.
+function dayOffset(value, now) {
+  var parts = parseValue(value)
+  if (!parts) return null
+  var current = now || new Date()
+  var dueDay = new Date(parts.year, parts.month - 1, parts.day)
+  var today = new Date(current.getFullYear(), current.getMonth(), current.getDate())
+  return Math.round((dueDay.getTime() - today.getTime()) / 86400000)
+}
+
+function bucketOf(task, now) {
+  var offset = dayOffset(task && task.due, now)
+  if (offset === null) return "none"
+  if (offset < 0) return "overdue"
+  if (offset === 0) return "today"
+  return "upcoming"
+}
+
+function dayHeading(task, now) {
+  var parts = parseValue(task && task.due)
+  if (!parts) return "No date"
+  return dayLabel(parts, now || new Date())
+}
+
+function pushGroup(rows, label, tasks, tone) {
+  var ordered = sortByPriority(tasks)
+  if (!ordered.length) return
+  rows.push({ kind: "header", label: label, tone: tone || "none" })
+  for (var i = 0; i < ordered.length; i++) rows.push({ kind: "task", task: ordered[i] })
+}
+
+function pushTasks(rows, tasks) {
+  var ordered = sortByPriority(tasks)
+  for (var i = 0; i < ordered.length; i++) rows.push({ kind: "task", task: ordered[i] })
+}
+
+function splitBuckets(tasks, now) {
+  var buckets = { overdue: [], today: [], upcoming: [], none: [] }
+  var list = tasks || []
+  for (var i = 0; i < list.length; i++) buckets[bucketOf(list[i], now)].push(list[i])
+  return buckets
+}
+
+// Display rows for one view. `remaining` / `upcoming` are the store snapshot
+// arrays; order inside a bucket is preserved. Today omits a redundant header
+// when every visible task is already today.
+function rowsForView(remaining, upcoming, view, now) {
+  var current = now || new Date()
+  var name = view === "upcoming" || view === "inbox" ? view : "today"
+  var rows = []
+
+  if (name === "upcoming") {
+    var later = upcoming || []
+    var batch = []
+    var last = ""
+    for (var i = 0; i < later.length; i++) {
+      var heading = dayHeading(later[i], current)
+      if (last !== "" && heading !== last) {
+        pushGroup(rows, last, batch, "upcoming")
+        batch = []
+      }
+      last = heading
+      batch.push(later[i])
+    }
+    if (last !== "") pushGroup(rows, last, batch, "upcoming")
+    return rows
+  }
+
+  var buckets = splitBuckets([].concat(remaining || [], upcoming || []), current)
+  if (name === "today") {
+    if (buckets.overdue.length && buckets.today.length) {
+      pushGroup(rows, "Overdue", buckets.overdue, "overdue")
+      pushGroup(rows, "Today", buckets.today, "today")
+    } else if (buckets.overdue.length) {
+      pushGroup(rows, "Overdue", buckets.overdue, "overdue")
+    } else {
+      pushTasks(rows, buckets.today)
+    }
+    return rows
+  }
+
+  pushGroup(rows, "Overdue", buckets.overdue, "overdue")
+  pushGroup(rows, "Today", buckets.today, "today")
+  pushGroup(rows, "Upcoming", buckets.upcoming, "upcoming")
+  pushGroup(rows, "No date", buckets.none, "none")
+  return rows
+}
+
+function taskCount(rows) {
+  var n = 0
+  var list = rows || []
+  for (var i = 0; i < list.length; i++) {
+    if (list[i] && list[i].kind === "task") n += 1
+  }
+  return n
+}
+
+function priorityOf(task) {
+  var n = Number(task && task.priority)
+  if (n === 1 || n === 2 || n === 3) return n
+  return 4
+}
+
+function nextPriority(current) {
+  var n = priorityOf({ priority: current })
+  if (n === 4) return 3
+  if (n === 3) return 2
+  if (n === 2) return 1
+  return 4
+}
+
+function sortByPriority(tasks) {
+  var copy = []
+  var list = tasks || []
+  for (var i = 0; i < list.length; i++) copy.push({ task: list[i], index: i })
+  copy.sort(function(a, b) {
+    var diff = priorityOf(a.task) - priorityOf(b.task)
+    return diff !== 0 ? diff : a.index - b.index
+  })
+  var out = []
+  for (var j = 0; j < copy.length; j++) out.push(copy[j].task)
+  return out
+}
+
+function parseStamp(value) {
+  var match = String(value || "").match(/^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2})/)
+  if (!match) return null
+  return {
+    year: Number(match[1]), month: Number(match[2]), day: Number(match[3]),
+    hours: Number(match[4]), minutes: Number(match[5])
+  }
+}
+
+function stampOffset(value, now) {
+  var parts = parseStamp(value)
+  if (!parts) return null
+  var current = now || new Date()
+  var day = new Date(parts.year, parts.month - 1, parts.day)
+  var today = new Date(current.getFullYear(), current.getMonth(), current.getDate())
+  return Math.round((day.getTime() - today.getTime()) / 86400000)
+}
+
+function formatCompleted(value, now) {
+  var parts = parseStamp(value)
+  if (!parts) return { label: "", tone: "none" }
+  var current = now || new Date()
+  var offset = stampOffset(value, current)
+  return {
+    label: dayLabel(parts, current) + " " + pad2(parts.hours) + ":" + pad2(parts.minutes),
+    tone: offset !== null && offset <= -7 ? "older" : "recent"
+  }
+}
+
+// Recent completions keep a day heading and a side date. Anything completed
+// seven or more days ago, or with no completion time, sits under one group.
+function completedRows(tasks, now) {
+  var current = now || new Date()
+  var list = (tasks || []).slice()
+  list.sort(function(a, b) {
+    var left = String((b && b.completed_at) || "")
+    var right = String((a && a.completed_at) || "")
+    if (left === right) return 0
+    return left < right ? -1 : 1
+  })
+  var recent = []
+  var older = []
+  for (var i = 0; i < list.length; i++) {
+    var offset = stampOffset(list[i] && list[i].completed_at, current)
+    if (offset === null || offset <= -7) older.push(list[i])
+    else recent.push(list[i])
+  }
+  var rows = []
+  var last = ""
+  for (var j = 0; j < recent.length; j++) {
+    var parts = parseStamp(recent[j].completed_at)
+    var heading = parts ? dayLabel(parts, current) : "Completed"
+    if (heading !== last) {
+      rows.push({ kind: "header", label: heading, tone: heading === "Today" ? "today" : "recent" })
+      last = heading
+    }
+    rows.push({ kind: "task", task: recent[j] })
+  }
+  if (older.length) {
+    rows.push({ kind: "header", label: "Older than one week", tone: "older" })
+    for (var k = 0; k < older.length; k++) rows.push({ kind: "task", task: older[k] })
+  }
+  return rows
+}
+
+// ---- Keyboard -----------------------------------------------------------
+//
+// The overlay turns Qt key codes into these tokens (Qt constants do not exist
+// under node), so the bindings stay plain data. Printable keys match by
+// character so Shift+D (due date) never fires the d (delete) binding.
+var LIST_ACTIONS = {
+  Up: "up", k: "up",
+  Down: "down", j: "down",
+  Tab: "next-view", Backtab: "prev-view",
+  "1": "view:today", "2": "view:upcoming", "3": "view:inbox", "4": "view:completed",
+  Space: "toggle", x: "toggle",
+  Return: "edit", Enter: "edit", e: "edit",
+  a: "add", n: "add",
+  Delete: "delete", d: "delete",
+  p: "priority",
+  t: "due", D: "due"
+}
+
+function listAction(token) {
+  var key = String(token === undefined || token === null ? "" : token)
+  return Object.prototype.hasOwnProperty.call(LIST_ACTIONS, key) ? LIST_ACTIONS[key] : ""
+}
+
+function viewIndex(view) {
+  for (var i = 0; i < VIEWS.length; i++) {
+    if (VIEWS[i].value === view) return i
+  }
+  return 0
+}
+
+// Tab walks the view pills in order and wraps at both ends.
+function viewStep(view, delta) {
+  var n = VIEWS.length
+  var step = Number(delta) < 0 ? -1 : 1
+  return VIEWS[(((viewIndex(view) + step) % n) + n) % n].value
+}
+
+// The cursor indexes the display rows, headers included, so these helpers
+// must see the same array the list renders.
+function taskRowIndexes(rows) {
+  var out = []
+  var list = rows || []
+  for (var i = 0; i < list.length; i++) {
+    if (list[i] && list[i].kind === "task") out.push(i)
+  }
+  return out
+}
+
+function rowTask(rows, index) {
+  var row = (rows || [])[index]
+  return row && row.kind === "task" ? row.task : null
+}
+
+// Ids survive a refresh; the index is only the fallback when the task has
+// left the view (completed, deleted, moved to another day).
+function indexOfTask(rows, taskId) {
+  var id = String(taskId === undefined || taskId === null ? "" : taskId)
+  if (id === "") return -1
+  var tasks = taskRowIndexes(rows)
+  for (var i = 0; i < tasks.length; i++) {
+    var task = rowTask(rows, tasks[i])
+    if (task && String(task.id) === id) return tasks[i]
+  }
+  return -1
+}
+
+// The first task row at or after `index`, else the last one before it, so a
+// cursor left behind by a removed row lands on its neighbour. -1 when there
+// is nothing to select.
+function clampSelection(rows, index) {
+  var tasks = taskRowIndexes(rows)
+  if (!tasks.length) return -1
+  var at = Number(index)
+  if (!isFinite(at)) at = 0
+  for (var i = 0; i < tasks.length; i++) {
+    if (tasks[i] >= at) return tasks[i]
+  }
+  return tasks[tasks.length - 1]
+}
+
+function resolveSelection(rows, taskId, index) {
+  var found = indexOfTask(rows, taskId)
+  return found >= 0 ? found : clampSelection(rows, index)
+}
+
+// One task row up or down. Stops at the ends rather than wrapping. From a
+// header (or no selection) the step lands on the nearest task that way.
+function moveSelection(rows, index, delta) {
+  var tasks = taskRowIndexes(rows)
+  if (!tasks.length) return -1
+  var at = Number(index)
+  if (!isFinite(at)) at = -1
+  var step = Number(delta) > 0 ? 1 : (Number(delta) < 0 ? -1 : 0)
+  var pos = tasks.indexOf(at)
+  if (pos >= 0) return tasks[Math.max(0, Math.min(tasks.length - 1, pos + step))]
+  if (step === 0) return clampSelection(rows, at)
+  if (step > 0) {
+    for (var i = 0; i < tasks.length; i++) {
+      if (tasks[i] > at) return tasks[i]
+    }
+    return tasks[tasks.length - 1]
+  }
+  for (var j = tasks.length - 1; j >= 0; j--) {
+    if (tasks[j] < at) return tasks[j]
+  }
+  return tasks[0]
+}
+
+// The Done view lists finished work: it can restore, delete and move, but
+// editing a finished task is not offered (the mouse path does not offer it).
+function actionAllowed(action, view) {
+  if (view !== "completed") return true
+  return action !== "edit" && action !== "due" && action !== "priority"
+}
+
+// Footer chips. Kept next to the bindings so the hint line cannot drift.
+function keyHints(view) {
+  if (view === "completed") {
+    return [
+      { k: "\u2191\u2193", t: "move" },
+      { k: "Space", t: "restore" },
+      { k: "d", t: "delete" },
+      { k: "Tab 1-4", t: "view" },
+      { k: "Esc", t: "close" }
+    ]
+  }
+  return [
+    { k: "\u2191\u2193", t: "move" },
+    { k: "Space", t: "done" },
+    { k: "Enter", t: "edit" },
+    { k: "a", t: "add" },
+    { k: "d", t: "delete" },
+    { k: "p", t: "priority" },
+    { k: "t", t: "due" },
+    { k: "Tab 1-4", t: "view" },
+    { k: "Esc", t: "close" }
+  ]
+}
+
+function deleteArmedCopy(title) {
+  var name = String(title || "").trim()
+  var subject = name === "" ? "this task" : "\"" + name + "\""
+  return "Delete " + subject + "? Press d or Delete again. Esc cancels."
+}
+
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
+    LIST_ACTIONS: LIST_ACTIONS,
+    listAction: listAction,
+    viewStep: viewStep,
+    taskRowIndexes: taskRowIndexes,
+    rowTask: rowTask,
+    indexOfTask: indexOfTask,
+    clampSelection: clampSelection,
+    resolveSelection: resolveSelection,
+    moveSelection: moveSelection,
+    actionAllowed: actionAllowed,
+    keyHints: keyHints,
+    deleteArmedCopy: deleteArmedCopy,
     REMINDER_PRESETS: REMINDER_PRESETS,
     DEFAULT_REMINDER: DEFAULT_REMINDER,
     WEEKDAY_INITIALS: WEEKDAY_INITIALS,
@@ -222,11 +630,27 @@ if (typeof module !== "undefined" && module.exports) {
     dateKey: dateKey,
     calendarCells: calendarCells,
     dueDraftFor: dueDraftFor,
+    draftDueForValue: draftDueForValue,
     parseDue: parseDue,
     parseValue: parseValue,
     formatDue: formatDue,
     leadLabel: leadLabel,
     formatLead: formatLead,
-    reminderFromUi: reminderFromUi
+    reminderFromUi: reminderFromUi,
+    VIEWS: VIEWS,
+    viewTitle: viewTitle,
+    viewSubtitle: viewSubtitle,
+    emptyCopy: emptyCopy,
+    elsewhereCopy: elsewhereCopy,
+    preferredFilter: preferredFilter,
+    dayOffset: dayOffset,
+    rowsForView: rowsForView,
+    taskCount: taskCount,
+    PRIORITIES: PRIORITIES,
+    DEFAULT_PRIORITY: DEFAULT_PRIORITY,
+    priorityOf: priorityOf,
+    nextPriority: nextPriority,
+    formatCompleted: formatCompleted,
+    completedRows: completedRows
   }
 }

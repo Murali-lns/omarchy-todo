@@ -7,7 +7,7 @@ import qs.Ui
 //
 // Left click toggles the overlay (the same action as SUPER+SHIFT+T); right
 // click opens it straight on the add screen for a quick capture. The tooltip
-// carries the remaining count, read from the plugin's own reminder service —
+// carries the remaining count, read from the plugin's own reminder service:
 // the service already polls every 30s, so the bar runs no second poller.
 BarWidget {
   id: root
@@ -18,8 +18,8 @@ BarWidget {
     : null
   readonly property int remainingCount: root.todoService ? root.todoService.remainingCount : -1
   readonly property string tooltip: root.remainingCount > 0
-    ? "Todo — " + root.remainingCount + " remaining"
-    : (root.remainingCount === 0 ? "Todo — all clear" : "Todo")
+    ? "Todo: " + root.remainingCount + " remaining"
+    : (root.remainingCount === 0 ? "Todo: all clear" : "Todo")
 
   // The trusted built-in bar hands this widget a service-capable facade; the
   // CLI fallback covers any bar that only exposes run().

@@ -81,13 +81,15 @@ class TaskStore:
                 raise ValueError("Reminder minutes must be between 0 and 525600")
         return clean_title, clean_due, clean_reminder
 
-    def add(self, title: str, due: str, reminder_minutes: int | None) -> dict[str, Any]:
+    def add(self, title: str, due: str, reminder_minutes: int | None, priority: int = 4) -> dict[str, Any]:
         clean_title, clean_due, clean_reminder = self._validate_fields(title, due, reminder_minutes)
+        clean_priority = self._validate_priority(priority)
         task = {
             "id": str(uuid.uuid4()),
             "title": clean_title,
             "due": clean_due,
             "reminder_minutes": clean_reminder,
+            "priority": clean_priority,
             "completed": False,
             "created_at": datetime.now().astimezone().isoformat(timespec="seconds"),
             "reminded_at": None,
@@ -109,6 +111,19 @@ class TaskStore:
         return due
 
     @staticmethod
+    def _validate_priority(value: Any) -> int:
+        if isinstance(value, bool) or not isinstance(value, int) or value not in (1, 2, 3, 4):
+            raise ValueError("Priority must be 1, 2, 3, or 4")
+        return value
+
+    @staticmethod
+    def _shown(task: dict[str, Any]) -> dict[str, Any]:
+        shown = dict(task)
+        raw = shown.get("priority", 4)
+        shown["priority"] = raw if raw in (1, 2, 3, 4) else 4
+        return shown
+
+    @staticmethod
     def _sort_key(task: dict[str, Any]) -> tuple[int, float]:
         due = TaskStore._parse_due(task.get("due", ""))
         return (1, float("inf")) if due is None else (0, due.timestamp())
@@ -120,16 +135,26 @@ class TaskStore:
 
         remaining: list[dict[str, Any]] = []
         upcoming: list[dict[str, Any]] = []
+        completed: list[dict[str, Any]] = []
         for task in self._load()["tasks"]:
+            shown = self._shown(task)
             if task.get("completed", False):
+                completed.append(shown)
                 continue
             due = self._parse_due(task.get("due", ""))
             target = upcoming if due is not None and due.astimezone(current.tzinfo).date() > current.date() else remaining
-            target.append(task)
+            target.append(shown)
 
         remaining.sort(key=self._sort_key)
         upcoming.sort(key=self._sort_key)
-        return {"ok": True, "count": len(remaining) + len(upcoming), "remaining": remaining, "upcoming": upcoming}
+        completed.sort(key=lambda task: str(task.get("completed_at") or ""), reverse=True)
+        return {
+            "ok": True,
+            "count": len(remaining) + len(upcoming),
+            "remaining": remaining,
+            "upcoming": upcoming,
+            "completed": completed,
+        }
 
     def claim_due_reminders(self, now: datetime | None = None) -> list[dict[str, Any]]:
         current = now or datetime.now().astimezone()
@@ -164,8 +189,32 @@ class TaskStore:
                     return task
         raise ValueError("Task not found")
 
-    def update(self, task_id: str, title: str, due: str, reminder_minutes: int | None) -> dict[str, Any]:
+    def uncomplete(self, task_id: str) -> dict[str, Any]:
+        with self._exclusive_lock():
+            data = self._load()
+            for task in data["tasks"]:
+                if task.get("id") == task_id:
+                    task["completed"] = False
+                    task["completed_at"] = None
+                    self._save(data)
+                    return self._shown(task)
+        raise ValueError("Task not found")
+
+    def set_priority(self, task_id: str, priority: int) -> dict[str, Any]:
+        clean_priority = self._validate_priority(priority)
+        with self._exclusive_lock():
+            data = self._load()
+            for task in data["tasks"]:
+                if task.get("id") == task_id:
+                    task["priority"] = clean_priority
+                    task["updated_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+                    self._save(data)
+                    return self._shown(task)
+        raise ValueError("Task not found")
+
+    def update(self, task_id: str, title: str, due: str, reminder_minutes: int | None, priority: int | None = None) -> dict[str, Any]:
         clean_title, next_due, clean_reminder = self._validate_fields(title, due, reminder_minutes)
+        clean_priority = self._validate_priority(priority) if priority is not None else None
         with self._exclusive_lock():
             data = self._load()
             for task in data["tasks"]:
@@ -175,9 +224,11 @@ class TaskStore:
                     task["title"] = clean_title
                     task["due"] = next_due
                     task["reminder_minutes"] = clean_reminder
+                    if clean_priority is not None:
+                        task["priority"] = clean_priority
                     task["updated_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
                     self._save(data)
-                    return task
+                    return self._shown(task)
         raise ValueError("Task not found")
 
     def delete(self, task_id: str) -> dict[str, Any]:
@@ -208,17 +259,22 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("list")
     subparsers.add_parser("poll")
 
-    def add_fields(command_parser: argparse.ArgumentParser) -> None:
+    def add_fields(command_parser: argparse.ArgumentParser, default_priority: int | None = 4) -> None:
         command_parser.add_argument("--title", required=True)
         command_parser.add_argument("--due", default="")
         command_parser.add_argument("--reminder-minutes", type=int, default=None)
+        command_parser.add_argument("--priority", type=int, default=default_priority)
 
     add_parser = subparsers.add_parser("add")
-    add_fields(add_parser)
+    add_fields(add_parser, default_priority=4)
     update_parser = subparsers.add_parser("update")
     update_parser.add_argument("task_id")
-    add_fields(update_parser)
+    add_fields(update_parser, default_priority=None)
     subparsers.add_parser("complete").add_argument("task_id")
+    subparsers.add_parser("uncomplete").add_argument("task_id")
+    priority_parser = subparsers.add_parser("priority")
+    priority_parser.add_argument("task_id")
+    priority_parser.add_argument("--level", type=int, required=True)
     subparsers.add_parser("delete").add_argument("task_id")
     return parser
 
@@ -233,13 +289,20 @@ def main(argv: list[str] | None = None) -> int:
             events = store.claim_due_reminders()
             result = {"ok": True, "events": events, "count": store.snapshot()["count"]}
         elif args.command == "add":
-            result = {"ok": True, "task": store.add(args.title, args.due, args.reminder_minutes)}
+            result = {"ok": True, "task": store.add(args.title, args.due, args.reminder_minutes, args.priority)}
         elif args.command == "update":
-            result = {"ok": True, "task": store.update(args.task_id, args.title, args.due, args.reminder_minutes)}
+            result = {"ok": True, "task": store.update(args.task_id, args.title, args.due, args.reminder_minutes, args.priority)}
         elif args.command == "complete":
             result = {"ok": True, "task": store.complete(args.task_id)}
-        else:
+        elif args.command == "uncomplete":
+            result = {"ok": True, "task": store.uncomplete(args.task_id)}
+        elif args.command == "priority":
+            result = {"ok": True, "task": store.set_priority(args.task_id, args.level)}
+        elif args.command == "delete":
             result = {"ok": True, "task": store.delete(args.task_id)}
+        else:
+            print(json.dumps({"ok": False, "error": "Unknown command"}, ensure_ascii=False))
+            return 2
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
         return 2

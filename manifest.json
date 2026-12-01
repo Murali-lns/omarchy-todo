@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "id": "io.github.murali-lns.todo",
   "name": "Todo",
-  "version": "1.1.0",
+  "version": "1.4.0",
   "author": "Murali-lns",
   "license": "MIT",
-  "description": "Private quick-add todo list with due dates, reminders, and a bar icon.",
+  "description": "Private Todoist-style task list with priorities, reminders, and full keyboard control.",
   "kinds": [
     "bar-widget",
     "overlay",
@@ -19,7 +19,7 @@
   },
   "barWidget": {
     "displayName": "Todo",
-    "description": "Checklist icon that opens the todo overlay; right click for quick add.",
+    "description": "Checklist icon that opens the todo list; right click to add a task.",
     "category": "Productivity",
     "allowMultiple": false
   }

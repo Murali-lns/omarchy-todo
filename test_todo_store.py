@@ -61,8 +61,41 @@ class TaskStoreTests(unittest.TestCase):
             task = store.add("Ship plugin", "", None)
 
             store.complete(task["id"])
+            snapshot = store.snapshot()
 
-            self.assertEqual(store.snapshot()["count"], 0)
+            self.assertEqual(snapshot["count"], 0)
+            self.assertEqual([item["title"] for item in snapshot["completed"]], ["Ship plugin"])
+            self.assertTrue(snapshot["completed"][0]["completed_at"])
+
+    def test_uncomplete_restores_task_and_priority_round_trips(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = todo_store.TaskStore(Path(tmp))
+            task = store.add("Ship plugin", "", None, 1)
+            store.complete(task["id"])
+
+            restored = store.uncomplete(task["id"])
+            snapshot = store.snapshot()
+
+            self.assertFalse(restored["completed"])
+            self.assertIsNone(restored["completed_at"])
+            self.assertEqual(snapshot["count"], 1)
+            self.assertEqual(snapshot["completed"], [])
+            self.assertEqual(snapshot["remaining"][0]["priority"], 1)
+
+            updated = store.set_priority(task["id"], 2)
+            self.assertEqual(updated["priority"], 2)
+            with self.assertRaisesRegex(ValueError, "Priority"):
+                store.set_priority(task["id"], 5)
+
+    def test_missing_priority_reads_as_four(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = todo_store.TaskStore(Path(tmp))
+            store.add("Legacy", "", None)
+            data = store._load()
+            del data["tasks"][0]["priority"]
+            store._save(data)
+
+            self.assertEqual(store.snapshot()["remaining"][0]["priority"], 4)
 
     def test_update_changes_fields_and_rearms_reminder(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -75,6 +108,32 @@ class TaskStoreTests(unittest.TestCase):
 
             self.assertEqual(updated["title"], "Join client call")
             self.assertEqual([event["title"] for event in claimed], ["Join client call"])
+
+    def test_update_can_change_priority_and_cli_updates_priority(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = todo_store.TaskStore(Path(tmp))
+            task = store.add("Initial task", "", None, 4)
+            self.assertEqual(task["priority"], 4)
+
+            updated = store.update(task["id"], "Updated task", "", None, priority=2)
+            self.assertEqual(updated["priority"], 2)
+            self.assertEqual(store.snapshot()["remaining"][0]["priority"], 2)
+
+            preserved = store.update(task["id"], "Preserved task", "", None)
+            self.assertEqual(preserved["priority"], 2)
+
+            with self.assertRaisesRegex(ValueError, "Priority"):
+                store.update(task["id"], "Invalid", "", None, priority=5)
+
+            env = {**os.environ, "OMARCHY_TODO_DATA_DIR": tmp}
+            cli_updated = subprocess.run(
+                [sys.executable, str(MODULE_PATH), "update", task["id"], "--title", "CLI updated", "--priority", "1"],
+                check=True,
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertEqual(json.loads(cli_updated.stdout)["task"]["priority"], 1)
 
     def test_delete_removes_task_permanently(self):
         with tempfile.TemporaryDirectory() as tmp:
