@@ -15,12 +15,26 @@ import "TodoModel.js" as TodoModel
 Item {
   id: root
 
-  property string omarchyPath: Quickshell.env("OMARCHY_PATH")
+  // Fixed trusted root, never taken from the environment.
+  property string omarchyPath: "/usr/share/omarchy"
   property var shell: null
   property var manifest: null
 
   readonly property string pluginId: (root.manifest && root.manifest.id) || "io.github.murali-lns.todo"
   readonly property string python: "/usr/bin/python3"
+  // Helpers start with only what they read: HOME and the two store-location
+  // overrides. Nothing else from the shell environment reaches Python.
+  readonly property var childEnv: {
+    var env = { HOME: String(Quickshell.env("HOME") || "") }
+    var keys = ["XDG_STATE_HOME", "OMARCHY_TODO_DATA_DIR"]
+    for (var i = 0; i < keys.length; i++) {
+      var value = Quickshell.env(keys[i])
+      if (value) env[keys[i]] = String(value)
+    }
+    return env
+  }
+  // A store call is a few milliseconds; past this it is stuck, not slow.
+  readonly property int helperDeadlineMs: 10000
   readonly property string storeScript: Qt.resolvedUrl("bin/todo_store.py").toString().replace(/^file:\/\//, "")
   readonly property string notifier: root.omarchyPath + "/bin/omarchy-notification-send"
   readonly property string shellCli: root.omarchyPath + "/bin/omarchy-shell"
@@ -73,12 +87,20 @@ Item {
 
   Process {
     id: pollProcess
-    command: [root.python, root.storeScript, "poll"]
+    clearEnvironment: true
+    environment: root.childEnv
+    command: [root.python, "-I", "-S", root.storeScript, "poll"]
     stdout: StdioCollector {
       id: pollOut
       waitForEnd: true
       onStreamFinished: root.handleResult(pollOut.text)
     }
+  }
+
+  Timer {
+    interval: root.helperDeadlineMs
+    running: pollProcess.running
+    onTriggered: pollProcess.running = false
   }
 
   IpcHandler {

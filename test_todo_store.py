@@ -17,6 +17,28 @@ assert spec and spec.loader
 spec.loader.exec_module(todo_store)
 
 
+class BoundaryTests(unittest.TestCase):
+    def test_oversized_store_is_refused_without_parsing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = todo_store.TaskStore(Path(tmp))
+            store.path.parent.mkdir(parents=True, exist_ok=True)
+            store.path.write_bytes(b" " * (todo_store.MAX_STORE_BYTES + 1))
+            with self.assertRaisesRegex(ValueError, "larger than 4 MiB"):
+                store.snapshot()
+
+    def test_every_helper_process_is_isolated_and_deadlined(self):
+        root = MODULE_PATH.parent.parent
+        for name in ("Service.qml", "TodoOverlay.qml"):
+            text = (root / name).read_text(encoding="utf-8")
+            processes = text.count("  Process {")
+            self.assertGreater(processes, 0, name)
+            self.assertEqual(text.count("clearEnvironment: true"), processes, name)
+            self.assertEqual(text.count("environment: root.childEnv"), processes, name)
+            self.assertEqual(text.count("onTriggered:") >= processes, True, name)
+            self.assertNotIn('Quickshell.env("OMARCHY_PATH")', text, name)
+            self.assertNotIn("root.python, root.storeScript", text, name)
+
+
 class TaskStoreTests(unittest.TestCase):
     def test_add_and_list_active_task(self):
         with tempfile.TemporaryDirectory() as tmp:

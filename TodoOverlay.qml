@@ -23,13 +23,27 @@ import "TodoModel.js" as TodoModel
 Item {
   id: root
 
-  property string omarchyPath: Quickshell.env("OMARCHY_PATH")
+  // Fixed trusted root, never taken from the environment.
+  property string omarchyPath: "/usr/share/omarchy"
   property var shell: null
   property var manifest: null
   property var service: null
 
   readonly property string pluginId: (root.manifest && root.manifest.id) || "io.github.murali-lns.todo"
   readonly property string python: "/usr/bin/python3"
+  // Helpers start with only what they read: HOME and the two store-location
+  // overrides. Nothing else from the shell environment reaches Python.
+  readonly property var childEnv: {
+    var env = { HOME: String(Quickshell.env("HOME") || "") }
+    var keys = ["XDG_STATE_HOME", "OMARCHY_TODO_DATA_DIR"]
+    for (var i = 0; i < keys.length; i++) {
+      var value = Quickshell.env(keys[i])
+      if (value) env[keys[i]] = String(value)
+    }
+    return env
+  }
+  // A store call is a few milliseconds; past this it is stuck, not slow.
+  readonly property int helperDeadlineMs: 10000
   readonly property string storeScript: Qt.resolvedUrl("bin/todo_store.py").toString().replace(/^file:\/\//, "")
 
   property bool opened: false
@@ -497,7 +511,7 @@ Item {
       dueField.forceActiveFocus()
       return
     }
-    var args = [root.python, root.storeScript, "add", "--title", title, "--due", parsed.value, "--priority", String(root.priority)]
+    var args = [root.python, "-I", "-S", root.storeScript, "add", "--title", title, "--due", parsed.value, "--priority", String(root.priority)]
     var minutes = TodoModel.reminderFromUi(root.reminder)
     if (parsed.value !== "" && minutes !== null) args.push("--reminder-minutes", String(minutes))
     root.runAction("add", args)
@@ -521,7 +535,7 @@ Item {
       return
     }
     var args = [
-      root.python, root.storeScript, "update", root.editingTaskId,
+      root.python, "-I", "-S", root.storeScript, "update", root.editingTaskId,
       "--title", title,
       "--due", parsed.value,
       "--priority", String(root.priority)
@@ -535,23 +549,23 @@ Item {
 
   function completeTask(taskId) {
     if (!taskId) return
-    root.runAction("complete", [root.python, root.storeScript, "complete", String(taskId)])
+    root.runAction("complete", [root.python, "-I", "-S", root.storeScript, "complete", String(taskId)])
   }
 
   function deleteTask(taskId) {
     if (!taskId) return
-    root.runAction("delete", [root.python, root.storeScript, "delete", String(taskId)])
+    root.runAction("delete", [root.python, "-I", "-S", root.storeScript, "delete", String(taskId)])
   }
 
   function uncompleteTask(taskId) {
     if (!taskId) return
-    root.runAction("uncomplete", [root.python, root.storeScript, "uncomplete", String(taskId)])
+    root.runAction("uncomplete", [root.python, "-I", "-S", root.storeScript, "uncomplete", String(taskId)])
   }
 
   function cyclePriority(task) {
     if (!task || !task.id) return
     var next = TodoModel.nextPriority(task.priority)
-    root.runAction("priority", [root.python, root.storeScript, "priority", String(task.id), "--level", String(next)])
+    root.runAction("priority", [root.python, "-I", "-S", root.storeScript, "priority", String(task.id), "--level", String(next)])
   }
 
   function priorityColor(level) {
@@ -591,7 +605,9 @@ Item {
 
   Process {
     id: listProcess
-    command: [root.python, root.storeScript, "list"]
+    clearEnvironment: true
+    environment: root.childEnv
+    command: [root.python, "-I", "-S", root.storeScript, "list"]
     stdout: StdioCollector {
       id: listOut
       waitForEnd: true
@@ -599,13 +615,27 @@ Item {
     }
   }
 
+  Timer {
+    interval: root.helperDeadlineMs
+    running: listProcess.running
+    onTriggered: listProcess.running = false
+  }
+
   Process {
     id: actionProcess
+    clearEnvironment: true
+    environment: root.childEnv
     stdout: StdioCollector {
       id: actionOut
       waitForEnd: true
       onStreamFinished: root.handleActionResult(actionOut.text)
     }
+  }
+
+  Timer {
+    interval: root.helperDeadlineMs
+    running: actionProcess.running
+    onTriggered: actionProcess.running = false
   }
 
   // A reminder found by the service means the store changed behind this UI.

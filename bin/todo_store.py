@@ -15,6 +15,11 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+# The overlay buffers the helper's whole reply, so both the file read and the
+# reply are capped here, at the producer.
+MAX_STORE_BYTES = 4 * 1024 * 1024
+MAX_REPLY_BYTES = 4 * 1024 * 1024
+
 
 class TaskStore:
     def __init__(self, data_dir: Path):
@@ -37,8 +42,11 @@ class TaskStore:
     def _load(self) -> dict[str, Any]:
         if not self.path.exists():
             return {"version": 1, "tasks": []}
-        with self.path.open("r", encoding="utf-8") as handle:
-            data = json.load(handle)
+        with self.path.open("rb") as handle:
+            raw = handle.read(MAX_STORE_BYTES + 1)
+        if len(raw) > MAX_STORE_BYTES:
+            raise ValueError("Task database is larger than 4 MiB; refusing to load it")
+        data = json.loads(raw.decode("utf-8"))
         if data.get("version") != 1 or not isinstance(data.get("tasks"), list):
             raise ValueError("Unsupported task database format")
         return data
@@ -307,7 +315,11 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
         return 2
 
-    print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
+    reply = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+    if len(reply.encode("utf-8")) > MAX_REPLY_BYTES:
+        print(json.dumps({"ok": False, "error": "Reply too large"}))
+        return 2
+    print(reply)
     return 0
 
 
