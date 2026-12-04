@@ -480,10 +480,13 @@ Item {
 
   // One action at a time; the store serializes on its own lock and every
   // action ends in a refresh, so a dropped duplicate click cannot lose state.
-  function runAction(kind, command) {
+  // Task titles go to the store over stdin, not argv, so other local
+  // accounts cannot read them from the process table.
+  function runAction(kind, command, title) {
     if (actionProcess.running) return
     root.actionKind = kind
     root.errorText = ""
+    root.pendingTitle = title === undefined ? "" : String(title)
     actionProcess.command = command
     actionProcess.running = true
   }
@@ -511,10 +514,10 @@ Item {
       dueField.forceActiveFocus()
       return
     }
-    var args = [root.python, "-I", "-S", root.storeScript, "add", "--title", title, "--due", parsed.value, "--priority", String(root.priority)]
+    var args = [root.python, "-I", "-S", root.storeScript, "add", "--due", parsed.value, "--priority", String(root.priority)]
     var minutes = TodoModel.reminderFromUi(root.reminder)
     if (parsed.value !== "" && minutes !== null) args.push("--reminder-minutes", String(minutes))
-    root.runAction("add", args)
+    root.runAction("add", args, title)
   }
 
   function submitEdit() {
@@ -536,7 +539,6 @@ Item {
     }
     var args = [
       root.python, "-I", "-S", root.storeScript, "update", root.editingTaskId,
-      "--title", title,
       "--due", parsed.value,
       "--priority", String(root.priority)
     ]
@@ -544,7 +546,7 @@ Item {
     if (parsed.value !== "" && minutes !== null) {
       args.push("--reminder-minutes", String(minutes))
     }
-    root.runAction("update", args)
+    root.runAction("update", args, title)
   }
 
   function completeTask(taskId) {
@@ -600,6 +602,7 @@ Item {
   }
 
   property string actionKind: ""
+  property string pendingTitle: ""
 
   // ---- Processes ---------------------------------------------------------
 
@@ -625,6 +628,11 @@ Item {
     id: actionProcess
     clearEnvironment: true
     environment: root.childEnv
+    stdinEnabled: true
+    onStarted: {
+      actionProcess.write(root.pendingTitle + "\n")
+      root.pendingTitle = ""
+    }
     stdout: StdioCollector {
       id: actionOut
       waitForEnd: true

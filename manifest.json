@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.murali-lns.todo",
   "name": "Todo",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "author": "Murali-lns",
   "license": "MIT",
   "description": "Private Todoist-style task list with priorities, reminders, and full keyboard control.",

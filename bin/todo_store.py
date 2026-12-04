@@ -19,6 +19,9 @@ from typing import Any
 # reply are capped here, at the producer.
 MAX_STORE_BYTES = 4 * 1024 * 1024
 MAX_REPLY_BYTES = 4 * 1024 * 1024
+# Titles arrive on stdin, never argv: argv is readable by every local account
+# through the process table, while the pipe is private to the overlay.
+MAX_TITLE_INPUT_BYTES = 4096
 
 
 class TaskStore:
@@ -268,7 +271,6 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("poll")
 
     def add_fields(command_parser: argparse.ArgumentParser, default_priority: int | None = 4) -> None:
-        command_parser.add_argument("--title", required=True)
         command_parser.add_argument("--due", default="")
         command_parser.add_argument("--reminder-minutes", type=int, default=None)
         command_parser.add_argument("--priority", type=int, default=default_priority)
@@ -287,10 +289,19 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: list[str] | None = None) -> int:
+def read_title(stream) -> str:
+    raw = stream.readline(MAX_TITLE_INPUT_BYTES + 1)
+    if len(raw) > MAX_TITLE_INPUT_BYTES:
+        raise ValueError("Task title is too long")
+    return raw.decode("utf-8").rstrip("\r\n")
+
+
+def main(argv: list[str] | None = None, stdin=None) -> int:
     args = build_parser().parse_args(argv)
     store = TaskStore(default_data_dir())
     try:
+        if args.command in ("add", "update"):
+            args.title = read_title(stdin if stdin is not None else sys.stdin.buffer)
         if args.command == "list":
             result = store.snapshot()
         elif args.command == "poll":
@@ -311,7 +322,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(json.dumps({"ok": False, "error": "Unknown command"}, ensure_ascii=False))
             return 2
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
         return 2
 

@@ -63,7 +63,8 @@ folder by hand if you no longer want them.
   the row is hovered.
 - `Escape` closes the date picker, then the composer, then the overlay.
 - Reminders fire as Omarchy notifications `reminder_minutes` before the due
-  time; clicking a notification opens the list.
+  time; clicking a notification opens the list. The notification does not
+  show the task title, so it never appears in another process's arguments.
 
 ### Keyboard
 
@@ -108,7 +109,8 @@ override, which the CLI honours.
 
 ```sh
 python3 bin/todo_store.py list
-python3 bin/todo_store.py add --title "Pay bill" --due "2026-09-25T18:00" --reminder-minutes 60
+# The title is read from the first line of stdin, never from argv.
+echo "Pay bill" | python3 bin/todo_store.py add --due "2026-09-25T18:00" --reminder-minutes 60
 python3 bin/todo_store.py complete <task-id>
 python3 bin/todo_store.py delete <task-id>
 ```

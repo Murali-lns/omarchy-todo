@@ -149,7 +149,8 @@ class TaskStoreTests(unittest.TestCase):
 
             env = {**os.environ, "OMARCHY_TODO_DATA_DIR": tmp}
             cli_updated = subprocess.run(
-                [sys.executable, str(MODULE_PATH), "update", task["id"], "--title", "CLI updated", "--priority", "1"],
+                [sys.executable, str(MODULE_PATH), "update", task["id"], "--priority", "1"],
+                input="CLI updated\n",
                 check=True,
                 capture_output=True,
                 text=True,
@@ -184,7 +185,8 @@ class TaskStoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             env = {**os.environ, "OMARCHY_TODO_DATA_DIR": tmp}
             added = subprocess.run(
-                [sys.executable, str(MODULE_PATH), "add", "--title", "CLI task", "--due", "2026-09-21T18:00", "--reminder-minutes", "60"],
+                [sys.executable, str(MODULE_PATH), "add", "--due", "2026-09-21T18:00", "--reminder-minutes", "60"],
+                input="CLI task\n",
                 check=True,
                 capture_output=True,
                 text=True,
@@ -273,6 +275,37 @@ class TaskStoreTests(unittest.TestCase):
             self.assertEqual(snapshot["count"], 2)
             join_call = [task for task in store._load()["tasks"] if task["title"] == "Join call"][0]
             self.assertIsNotNone(join_call["reminded_at"])
+
+    def test_cli_reads_title_from_stdin_not_argv(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {**os.environ, "OMARCHY_TODO_DATA_DIR": tmp}
+            rejected = subprocess.run(
+                [sys.executable, str(MODULE_PATH), "add", "--title", "Secret plan"],
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertNotEqual(rejected.returncode, 0)
+
+            oversized = subprocess.run(
+                [sys.executable, str(MODULE_PATH), "add"],
+                input="x" * (todo_store.MAX_TITLE_INPUT_BYTES + 10) + "\n",
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertNotEqual(oversized.returncode, 0)
+            self.assertFalse(json.loads(oversized.stdout)["ok"])
+            self.assertEqual(todo_store.TaskStore(Path(tmp)).snapshot()["count"], 0)
+
+    def test_qml_keeps_task_titles_out_of_argv(self):
+        """Source check: argv is visible to other local accounts."""
+        overlay = (MODULE_PATH.parent.parent / "TodoOverlay.qml").read_text()
+        service = (MODULE_PATH.parent.parent / "Service.qml").read_text()
+        self.assertNotIn('"--title"', overlay)
+        self.assertIn("stdinEnabled: true", overlay)
+        self.assertIn("actionProcess.write(root.pendingTitle", overlay)
+        self.assertNotIn("event.title", service)
 
 
 if __name__ == "__main__":

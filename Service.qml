@@ -74,12 +74,14 @@ Item {
 
   function announce(event) {
     var due = TodoModel.formatDue(event.due, new Date())
-    var description = due.label !== "" ? "Due " + due.label : ""
+    var description = due.label !== "" ? "A task is due " + due.label : "A task is due"
+    // The title stays out of the notifier's argv for the same reason the
+    // overlay pipes it to the store; the click opens the list instead.
     Quickshell.execDetached([
       root.notifier,
       "--app-name", "Todo",
       "-u", "normal",
-      String(event.title || "Task"),
+      "Todo reminder",
       description,
       "--exec", root.shellCli, "shell", "toggle", root.pluginId
     ])
