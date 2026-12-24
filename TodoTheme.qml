@@ -13,7 +13,8 @@ QtObject {
   readonly property color background: Color.menu.background
   readonly property color foreground: Color.menu.text
   readonly property color accent: Color.accent
-  readonly property color muted: Qt.darker(foreground, 1.6)
+  // Faded, not darkened: darkening makes quiet text the loudest on a light theme.
+  readonly property color muted: Util.alpha(foreground, 0.65)
   // Some themes map "urgent" to a cream or grey that reads as normal text, which
   // would make an overdue task look like any other. Those get a plain red.
   readonly property color danger: Color.urgent.hslSaturation > 0.25
