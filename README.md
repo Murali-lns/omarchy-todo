@@ -4,6 +4,8 @@ A private, local-only todo list for the Omarchy shell: a Todoist-style
 overlay with Today, Upcoming, and Inbox, inline quick add, desktop
 reminders, and full keyboard control.
 
+![Todo overlay with the four views on the left and overdue and today's sample tasks on the right](preview.png)
+
 ## Install
 
 ```bash
