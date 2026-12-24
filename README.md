@@ -38,8 +38,10 @@ folder by hand if you no longer want them.
   `omarchy-shell shell toggle io.github.murali-lns.todo`.
 - **Bar icon** (checklist, in the status cluster): left click toggles the
   overlay, right click opens the add composer directly. The tooltip shows
-  the remaining count.
-- The overlay is one surface. **Today** shows overdue days plus anything
+  the remaining count. A red dot means something is late; a dot in the
+  theme's accent means something is still due today.
+- The overlay is one card: the four views, their counts and today's progress
+  on the left, the list on the right. **Today** shows overdue days plus anything
   due today. **Upcoming** groups later dues by day. **Inbox** is every open
   task (this list has no projects). Opening lands on Today when something is
   due, otherwise on Inbox so undated tasks stay visible.
@@ -55,6 +57,10 @@ folder by hand if you no longer want them.
   Open **Completed** to see finished tasks, with the completion time on the
   right. Anything a week old or older is grouped under **Older than one week**.
   Click the filled circle there to restore a task you ticked by mistake.
+- Point at a row (or move the cursor to it) and click **Tomorrow** to push it
+  on: a late, undated or today's task moves to tomorrow at the same time (09:00
+  if it had none), and a later one moves by a day. Title, priority and reminder
+  lead stay as they were.
 - Slide a row left until **Delete** shows, then release, to remove it. There
   is no X button.
 - Priority tags work like Todoist: P1 is urgent, P2 sits between urgent and
@@ -73,18 +79,19 @@ Single keys act on the list. While a text field has focus they type instead.
 | Key | Action |
 |-----|--------|
 | `↑` / `↓` (or `k` / `j`) | Move the cursor between tasks |
-| `Space` or `x` | Complete, or restore in Done |
+| `Space` or `x` | Complete, or restore in Completed |
 | `Enter` or `e` | Edit the task |
 | `t` or `D` | Edit with the due field focused |
 | `a` or `n` | Open the add composer |
 | `d` or `Delete` | Delete: first press asks, second press on the same row deletes |
 | `p` | Cycle priority P4 → P3 → P2 → P1 |
-| `Tab` / `Shift+Tab`, `1`–`4` | Switch view (Today, Upcoming, Inbox, Done) |
+| `s` | Push to tomorrow, or one day later if already due after today |
+| `?` | Show every key in the footer, or only the main ones |
+| `Tab` / `Shift+Tab`, `1`–`4` | Switch view (Today, Upcoming, Inbox, Completed) |
 | `Ctrl+Enter` | Save the composer (plain `Enter` works too) |
 | `Esc` | Cancel a pending delete, close the picker, composer, then overlay |
 
-In Done, Enter, `t` and `p` do nothing; the rest still applies. The footer
-shows the same bindings.
+In Completed, Enter, `t`, `p` and `s` do nothing; the rest still applies.
 
 ## Storage
 
@@ -97,8 +104,10 @@ override, which the CLI honours.
 
 | File | Purpose |
 |------|---------|
-| `TodoBar.qml` | Bar icon: toggle / quick add, tooltip count |
-| `TodoOverlay.qml` | The overlay: Today / Upcoming / Inbox, inline add, task rows |
+| `TodoBar.qml` | Bar icon: toggle / quick add, tooltip count, due dot |
+| `TodoOverlay.qml` | The overlay: state, keyboard, store calls, composer |
+| `TodoRail.qml`, `TodoTaskRow.qml`, `TodoDuePicker.qml` | The view rail, one list row, the date picker |
+| `TodoTheme.qml` and the small `Todo*.qml` controls | Shared colours, text and buttons |
 | `Service.qml` | Reminder poller; sends notifications |
 | `TodoModel.js` | Pure date parsing / formatting (shared, unit-tested) |
 | `bin/todo_store.py` | Task store + CLI (`list`, `add`, `update`, `complete`, `delete`, `poll`) |

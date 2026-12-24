@@ -186,7 +186,8 @@ test("rowsForView groups Upcoming by day and Inbox by bucket", () => {
     "#Overdue", "Old", "#Today", "Evening", "#Upcoming", "Tomorrow", "Friday", "#No date", "Someday"
   ])
   assert.equal(TodoModel.viewTitle("inbox"), "Inbox")
-  assert.equal(TodoModel.viewSubtitle("today", NOW), "Mon 21 Sep")
+  assert.equal(TodoModel.viewSubtitle("today"), "", "the rail shows the date")
+  assert.equal(TodoModel.dayName(NOW) + " " + TodoModel.dateText(NOW), "Monday 21 September")
   assert.equal(TodoModel.emptyCopy("upcoming"), "Nothing scheduled ahead.")
   assert.equal(TodoModel.elsewhereCopy(0), "")
   assert.equal(TodoModel.elsewhereCopy(1), "1 open task in Inbox")
@@ -231,7 +232,7 @@ test("listAction maps every keyboard binding and ignores the rest", () => {
     Return: "edit", Enter: "edit", e: "edit",
     a: "add", n: "add",
     Delete: "delete", d: "delete",
-    p: "priority", t: "due", D: "due"
+    p: "priority", t: "due", D: "due", s: "snooze", "?": "help"
   }
   for (const [token, action] of Object.entries(expected)) {
     assert.equal(TodoModel.listAction(token), action, `token ${token}`)
@@ -307,6 +308,7 @@ test("actionAllowed keeps Done read-only apart from toggle and delete", () => {
   assert.equal(TodoModel.actionAllowed("edit", "completed"), false)
   assert.equal(TodoModel.actionAllowed("due", "completed"), false)
   assert.equal(TodoModel.actionAllowed("priority", "completed"), false)
+  assert.equal(TodoModel.actionAllowed("snooze", "completed"), false)
   assert.equal(TodoModel.actionAllowed("toggle", "completed"), true)
   assert.equal(TodoModel.actionAllowed("delete", "completed"), true)
   assert.equal(TodoModel.actionAllowed("edit", "today"), true)
@@ -318,6 +320,8 @@ test("keyHints lists the bindings for each view and the delete prompt names the 
   for (const key of ["Space", "Enter", "a", "d", "p", "t", "Tab 1-4", "Esc"]) {
     assert.ok(open.includes(key), `open list hints ${key}`)
   }
+  assert.ok(open.includes("s"), "the new push-to-tomorrow key is hinted")
+  assert.ok(TodoModel.keyHints("today").some((h) => h.core), "some hints show without asking")
   const done = TodoModel.keyHints("completed").map((h) => h.k)
   assert.ok(done.includes("Space"))
   assert.equal(done.includes("Enter"), false, "Done offers no edit hint")
@@ -327,4 +331,42 @@ test("keyHints lists the bindings for each view and the delete prompt names the 
   }
   assert.match(TodoModel.deleteArmedCopy("Milk"), /"Milk".*Press d/)
   assert.match(TodoModel.deleteArmedCopy("  "), /this task/)
+})
+
+// NOW is Monday, 21 September 2026, 14:30.
+test("snoozeValue moves late, today's and undated tasks to tomorrow", () => {
+  assert.equal(TodoModel.snoozeValue("2026-08-20T20:00", NOW), "2026-09-22T20:00")
+  assert.equal(TodoModel.snoozeValue("2026-09-21T18:15", NOW), "2026-09-22T18:15")
+  assert.equal(TodoModel.snoozeValue("", NOW), "2026-09-22T09:00")
+})
+
+test("snoozeValue adds a day to something already due later, across a month end", () => {
+  assert.equal(TodoModel.snoozeValue("2026-09-22T09:00", NOW), "2026-09-23T09:00")
+  assert.equal(TodoModel.snoozeValue("2026-09-30T09:00", NOW), "2026-10-01T09:00")
+  assert.equal(TodoModel.snoozeLabel("2026-09-22T09:00", NOW), "+1 day")
+  assert.equal(TodoModel.snoozeLabel("2026-08-20T20:00", NOW), "Tomorrow")
+  assert.equal(TodoModel.snoozeLabel("", NOW), "Tomorrow")
+})
+
+test("rowDue drops the day the heading already gives and counts how late", () => {
+  assert.deepEqual(TodoModel.rowDue("2026-09-21T18:00", "today", NOW), { label: "18:00", tone: "today" })
+  assert.deepEqual(TodoModel.rowDue("2026-09-21T09:00", "today", NOW), { label: "09:00", tone: "overdue" })
+  assert.equal(TodoModel.rowDue("2026-09-20T09:00", "today", NOW).label, "Yesterday 09:00")
+  assert.equal(TodoModel.rowDue("2026-08-20T20:00", "today", NOW).label, "20 Aug, 32 days late")
+  assert.equal(TodoModel.rowDue("2026-09-25T08:00", "upcoming", NOW).label, "08:00")
+  assert.equal(TodoModel.rowDue("2026-09-25T08:00", "inbox", NOW).label, "Fri 25 Sep 08:00")
+  assert.equal(TodoModel.rowDue("", "inbox", NOW).label, "")
+})
+
+test("lateCount counts only dues that have passed", () => {
+  const tasks = [{ due: "2026-09-21T09:00" }, { due: "2026-09-21T18:00" }, { due: "" }, { due: "2026-09-01T09:00" }]
+  assert.equal(TodoModel.lateCount(tasks, NOW), 2)
+  assert.equal(TodoModel.lateCount(undefined, NOW), 0)
+})
+
+test("editing a dated task without a reminder does not switch one on", () => {
+  assert.equal(TodoModel.reminderForEdit({ due: "2026-09-25T08:00", reminder_minutes: null }), "none")
+  assert.equal(TodoModel.reminderForEdit({ due: "2026-09-25T08:00", reminder_minutes: 0 }), "0")
+  assert.equal(TodoModel.reminderForEdit({ due: "2026-09-25T08:00", reminder_minutes: 15 }), "15")
+  assert.equal(TodoModel.reminderForEdit({ due: "", reminder_minutes: null }), TodoModel.DEFAULT_REMINDER)
 })

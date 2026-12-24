@@ -49,6 +49,9 @@ Item {
   // Latest active-task count from the store; -1 until the first poll lands.
   // The bar widget reads this through the plugin service facade.
   property int remainingCount: -1
+  // Already late, and still to come today: the bar's red and accent dots.
+  property int overdueCount: 0
+  property int todayCount: 0
 
   Timer {
     interval: root.pollSeconds * 1000
@@ -67,6 +70,8 @@ Item {
     try { payload = JSON.parse(raw || "") } catch (e) { payload = null }
     if (!payload || payload.ok !== true) return
     if (typeof payload.count === "number") root.remainingCount = payload.count
+    root.overdueCount = Number(payload.overdue) || 0
+    root.todayCount = Number(payload.today) || 0
     var events = payload.events || []
     for (var i = 0; i < events.length; i++) root.announce(events[i])
     if (events.length > 0) root.revision += 1

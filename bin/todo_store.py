@@ -167,6 +167,22 @@ class TaskStore:
             "completed": completed,
         }
 
+    def due_counts(self, now: datetime | None = None) -> dict[str, int]:
+        """What the bar's dot means: already late, and still to come today."""
+        current = now or datetime.now().astimezone()
+        if current.tzinfo is None:
+            current = current.replace(tzinfo=datetime.now().astimezone().tzinfo)
+        overdue = today = 0
+        for task in self._load()["tasks"]:
+            due = None if task.get("completed", False) else self._parse_due(task.get("due", ""))
+            if due is None:
+                continue
+            if due < current:
+                overdue += 1
+            elif due.astimezone(current.tzinfo).date() == current.date():
+                today += 1
+        return {"overdue": overdue, "today": today}
+
     def claim_due_reminders(self, now: datetime | None = None) -> list[dict[str, Any]]:
         current = now or datetime.now().astimezone()
         if current.tzinfo is None:
@@ -306,7 +322,7 @@ def main(argv: list[str] | None = None, stdin=None) -> int:
             result = store.snapshot()
         elif args.command == "poll":
             events = store.claim_due_reminders()
-            result = {"ok": True, "events": events, "count": store.snapshot()["count"]}
+            result = {"ok": True, "events": events, "count": store.snapshot()["count"], **store.due_counts()}
         elif args.command == "add":
             result = {"ok": True, "task": store.add(args.title, args.due, args.reminder_minutes, args.priority)}
         elif args.command == "update":

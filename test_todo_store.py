@@ -51,6 +51,19 @@ class TaskStoreTests(unittest.TestCase):
             self.assertEqual([task["title"] for task in snapshot["remaining"]], ["Write weekly report"])
             self.assertEqual(snapshot["upcoming"], [])
 
+    def test_due_counts_drive_the_bar_dot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = todo_store.TaskStore(Path(tmp))
+            now = datetime(2026, 9, 21, 12, 0, tzinfo=timezone.utc)
+            store.add("Undated", "", None)
+            store.add("Late", "2026-09-20T09:00:00+00:00", None)
+            store.add("Late this morning", "2026-09-21T09:00:00+00:00", None)
+            store.add("Tonight", "2026-09-21T18:00:00+00:00", None)
+            store.add("Next week", "2026-09-28T09:00:00+00:00", None)
+            finished = store.add("Late but done", "2026-09-19T09:00:00+00:00", None)
+            store.complete(finished["id"])
+            self.assertEqual(store.due_counts(now), {"overdue": 2, "today": 1})
+
     def test_snapshot_splits_remaining_and_upcoming(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = todo_store.TaskStore(Path(tmp))

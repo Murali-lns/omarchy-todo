@@ -20,6 +20,7 @@ var REMINDER_PRESETS = [
 var DEFAULT_REMINDER = "60"
 
 var WEEKDAYS_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+var WEEKDAYS_LONG = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 var WEEKDAY_INITIALS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]
 var MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 var MONTHS_LONG = [
@@ -173,6 +174,41 @@ function formatDue(value, now) {
   return { label: dayLabel(parts, current) + " " + pad2(parts.hours) + ":" + pad2(parts.minutes), tone: tone }
 }
 
+// The due text beside a row. The list is already grouped by day, so today's and
+// Upcoming's rows need only the time, and an old due says how late it is.
+function rowDue(value, view, now) {
+  var info = formatDue(value, now)
+  var parts = parseValue(value)
+  if (!parts) return info
+  var offset = dayOffset(value, now)
+  if (view === "upcoming" || offset === 0) info.label = pad2(parts.hours) + ":" + pad2(parts.minutes)
+  else if (offset <= -2) info.label = parts.day + " " + MONTHS_SHORT[parts.month - 1] + ", " + (-offset) + " days late"
+  return info
+}
+
+// "Push it on": tomorrow at the same time of day (09:00 when undated), or one
+// more day for something already due later than that.
+function snoozeValue(value, now) {
+  var current = now || new Date()
+  var parts = parseValue(value)
+  var offset = parts ? Math.max(0, dayOffset(value, current)) : 0
+  var day = new Date(current.getFullYear(), current.getMonth(), current.getDate() + offset + 1)
+  return dateKey(day.getFullYear(), day.getMonth() + 1, day.getDate())
+    + "T" + pad2(parts ? parts.hours : 9) + ":" + pad2(parts ? parts.minutes : 0)
+}
+
+function snoozeLabel(value, now) {
+  var offset = dayOffset(value, now)
+  return offset !== null && offset >= 1 ? "+1 day" : "Tomorrow"
+}
+
+function lateCount(tasks, now) {
+  return (tasks || []).filter(function(task) { return formatDue(task && task.due, now).tone === "overdue" }).length
+}
+
+function dayName(now) { return WEEKDAYS_LONG[now.getDay()] }
+function dateText(now) { return now.getDate() + " " + MONTHS_LONG[now.getMonth()] }
+
 function sameDay(left, right) {
   return left.getFullYear() === right.getFullYear()
     && left.getMonth() === right.getMonth()
@@ -218,6 +254,15 @@ function reminderFromUi(value) {
   return Math.round(m)
 }
 
+// The chip an edit starts on. A dated task without a reminder was saved that
+// way on purpose, so saving another change must not switch one on; an undated
+// task gets the usual default, ready for when a date is typed.
+function reminderForEdit(task) {
+  var minutes = task ? task.reminder_minutes : null
+  if (minutes !== null && minutes !== undefined && String(minutes) !== "") return String(minutes)
+  return task && task.due ? "none" : DEFAULT_REMINDER
+}
+
 // The three surfaces the overlay offers. Inbox is every open task; this
 // plugin has no projects, so Inbox is the whole list, not a project bucket.
 var VIEWS = [
@@ -242,12 +287,12 @@ function viewTitle(view) {
   return "Today"
 }
 
-function viewSubtitle(view, now) {
-  var current = now || new Date()
+function viewSubtitle(view) {
   if (view === "upcoming") return "After today"
   if (view === "inbox") return "Everything still open"
   if (view === "completed") return "Tick a circle to restore"
-  return WEEKDAYS_SHORT[current.getDay()] + " " + current.getDate() + " " + MONTHS_SHORT[current.getMonth()]
+  // The rail already says what day it is.
+  return ""
 }
 
 function emptyCopy(view) {
@@ -478,7 +523,9 @@ var LIST_ACTIONS = {
   a: "add", n: "add",
   Delete: "delete", d: "delete",
   p: "priority",
-  t: "due", D: "due"
+  t: "due", D: "due",
+  s: "snooze",
+  "?": "help"
 }
 
 function listAction(token) {
@@ -575,25 +622,27 @@ function moveSelection(rows, index, delta) {
 // editing a finished task is not offered (the mouse path does not offer it).
 function actionAllowed(action, view) {
   if (view !== "completed") return true
-  return action !== "edit" && action !== "due" && action !== "priority"
+  return action !== "edit" && action !== "due" && action !== "priority" && action !== "snooze"
 }
 
-// Footer chips. Kept next to the bindings so the hint line cannot drift.
+// Footer chips. Kept next to the bindings so the hint line cannot drift. The
+// `core` ones always show; the rest unfold with "?".
 function keyHints(view) {
   if (view === "completed") {
     return [
       { k: "\u2191\u2193", t: "move" },
-      { k: "Space", t: "restore" },
-      { k: "d", t: "delete" },
+      { k: "Space", t: "restore", core: true },
+      { k: "d", t: "delete", core: true },
       { k: "Tab 1-4", t: "view" },
       { k: "Esc", t: "close" }
     ]
   }
   return [
     { k: "\u2191\u2193", t: "move" },
-    { k: "Space", t: "done" },
-    { k: "Enter", t: "edit" },
-    { k: "a", t: "add" },
+    { k: "a", t: "add", core: true },
+    { k: "Space", t: "done", core: true },
+    { k: "Enter", t: "edit", core: true },
+    { k: "s", t: "tomorrow", core: true },
     { k: "d", t: "delete" },
     { k: "p", t: "priority" },
     { k: "t", t: "due" },
@@ -634,9 +683,16 @@ if (typeof module !== "undefined" && module.exports) {
     parseDue: parseDue,
     parseValue: parseValue,
     formatDue: formatDue,
+    rowDue: rowDue,
+    snoozeValue: snoozeValue,
+    snoozeLabel: snoozeLabel,
+    lateCount: lateCount,
+    dayName: dayName,
+    dateText: dateText,
     leadLabel: leadLabel,
     formatLead: formatLead,
     reminderFromUi: reminderFromUi,
+    reminderForEdit: reminderForEdit,
     VIEWS: VIEWS,
     viewTitle: viewTitle,
     viewSubtitle: viewSubtitle,
